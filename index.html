@@ -1,1 +1,1481 @@
 
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08131c">
+  <title>POLARIS // Cryogenic Vault</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: "Segoe UI", "Helvetica Neue", sans-serif;
+      background: #071119;
+      color: #e6f4f7;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 28px 16px;
+      background:
+        radial-gradient(ellipse at 50% 0%, rgba(32, 99, 119, .2), transparent 55%),
+        linear-gradient(145deg, #0b1821, #050b10 72%);
+    }
+
+    main { width: min(100%, 1000px); }
+
+    .masthead {
+      display: flex;
+      justify-content: space-between;
+      align-items: end;
+      gap: 20px;
+      margin: 0 2px 14px;
+    }
+
+    .eyebrow {
+      margin: 0 0 5px;
+      color: #71d5e0;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .22em;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(20px, 4vw, 29px);
+      font-weight: 650;
+      letter-spacing: .08em;
+    }
+
+    .masthead-note {
+      color: #819ba5;
+      font-size: 11px;
+      letter-spacing: .08em;
+      text-align: right;
+    }
+
+    .screen {
+      overflow: hidden;
+      border: 1px solid rgba(121, 190, 204, .32);
+      border-radius: 12px;
+      background: #0b1922;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, .48), 0 0 36px rgba(57, 174, 193, .08);
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      outline: none;
+      touch-action: manipulation;
+    }
+
+    canvas:focus-visible { box-shadow: inset 0 0 0 2px #6ce1ec; }
+
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      margin: 12px 3px 0;
+      color: #78909a;
+      font-size: 11px;
+      line-height: 1.6;
+    }
+
+    .footer strong { color: #b6d2d8; font-weight: 600; }
+
+    @media (max-width: 620px) {
+      body { padding: 16px 8px; }
+      .masthead-note { display: none; }
+      .footer { font-size: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="masthead">
+      <div>
+        <p class="eyebrow">CRYOGENIC RESEARCH DIVISION · SECTOR 07</p>
+        <h1>POLARIS <span style="color:#67d8e4">//</span> VAULT ALIGNMENT</h1>
+      </div>
+      <div class="masthead-note">FACILITY STATUS: <span style="color:#74e0bd">SEALED</span><br>AMBIENT: −184°C</div>
+    </header>
+    <section class="screen" aria-label="Polaris cryogenic vault game">
+      <canvas id="game" width="960" height="600" tabindex="0" aria-label="G0915 Cryo Polariscope. Press Enter to start. Use WASD or arrow keys to move, Tab to select a filter, Q and E to rotate it, and R to restart."></canvas>
+    </section>
+    <footer class="footer">
+      <span><strong>MOVE</strong> WASD / arrows &nbsp;·&nbsp; <strong>SELECT</strong> Tab / click node &nbsp;·&nbsp; <strong>ROTATE</strong> Q / E</span>
+      <span>Align every polariscope to stabilize the bridges.</span>
+    </footer>
+  </main>
+  <script>
+    (() => {
+      "use strict";
+
+      const canvas = document.getElementById("game");
+      const ctx = canvas.getContext("2d");
+      const WIDTH = canvas.width;
+      const HEIGHT = canvas.height;
+      const TAU = Math.PI * 2;
+      const PLATFORM_Y = { top: 112, bottom: 548 };
+      const LEFT_PLATFORM = { x: 54, y: PLATFORM_Y.top, w: 276, h: PLATFORM_Y.bottom - PLATFORM_Y.top };
+      const RIGHT_PLATFORM = { x: 630, y: PLATFORM_Y.top, w: 276, h: PLATFORM_Y.bottom - PLATFORM_Y.top };
+      const BRIDGE_X = { left: 320, right: 640 };
+      const levelSpecs = {
+        1: { budget: 18, bridges: [{ y: 254, targetAngle: 30 }, { y: 414, targetAngle: 90 }] },
+        2: {
+          budget: 9,
+          bridges: [
+            { y: 174, targetAngle: 60 },
+            { y: 278, targetAngle: 120 },
+            { y: 382, targetAngle: 90 },
+            { y: 486, targetAngle: 150 }
+          ]
+        }
+      };
+
+      const gameState = {
+        level: 1,
+        screen: "title",
+        moveBudget: levelSpecs[1].budget,
+        exactMatches: 0,
+        runExactMatches: 0,
+        levelStartRefunds: 0,
+        player: { x: 150, y: 330, vx: 0, vy: 0, radius: 11, speed: 205, stunTimer: 0, hitCooldown: 0, knockbackX: 0 },
+        filters: [],
+        bridges: [],
+        fractures: [],
+        popups: [],
+        particles: [],
+        keys: new Set(),
+        lastTime: 0,
+        elapsed: 0,
+        selectedFilter: 0,
+        transitionTimer: 0,
+        hoveredFilter: -1,
+        hoveredButton: "",
+        previewDirection: 1,
+        shakeTimer: 0,
+        shakeDuration: 0,
+        shakeMagnitude: 0,
+        mistTimer: 0
+      };
+
+      const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+      const radians = degrees => degrees * Math.PI / 180;
+      const MAX_PARTICLES = 220;
+      let canvasScale = 0;
+      let audioContext = null;
+
+      function configureCanvas() {
+        const scale = Math.min(window.devicePixelRatio || 1, 3);
+        if (scale === canvasScale) return;
+        canvasScale = scale;
+        canvas.width = Math.round(WIDTH * scale);
+        canvas.height = Math.round(HEIGHT * scale);
+        ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      }
+
+      const roundedRect = (x, y, w, h, r) => {
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+      };
+
+      function makeLevel(level, preserveRun) {
+        const spec = levelSpecs[level];
+        if (!preserveRun) gameState.runExactMatches = 0;
+        gameState.level = level;
+        gameState.screen = "playing";
+        gameState.moveBudget = spec.budget;
+        gameState.exactMatches = 0;
+        gameState.levelStartRefunds = gameState.runExactMatches;
+        gameState.selectedFilter = 0;
+        gameState.hoveredFilter = -1;
+        gameState.hoveredButton = "";
+        gameState.player.x = 150;
+        gameState.player.y = 330;
+        gameState.player.vx = 0;
+        gameState.player.vy = 0;
+        gameState.player.stunTimer = 0;
+        gameState.player.hitCooldown = 0;
+        gameState.player.knockbackX = 0;
+        gameState.bridges = spec.bridges.map((bridge, index) => ({
+          id: index,
+          x: BRIDGE_X.left,
+          y: bridge.y,
+          w: BRIDGE_X.right - BRIDGE_X.left,
+          h: 48,
+          targetAngle: bridge.targetAngle,
+          locked: false,
+          intact: true,
+          crackedTimer: 0,
+          flashTimer: 0
+        }));
+        gameState.filters = gameState.bridges.map((bridge, index) => ({
+          bridgeId: index,
+          x: BRIDGE_X.left + 5,
+          y: bridge.y,
+          angle: 0,
+          linkedFilterId: level === 2 && index % 2 === 0 ? index + 1 : null,
+          linkageStep: 30
+        }));
+        gameState.fractures = gameState.bridges.map((bridge, index) => ({
+          bridgeId: index,
+          seed: index * 19 + level * 7,
+          x: bridge.x - 90,
+          y: bridge.y,
+          direction: index % 2 === 0 ? 1 : -1,
+          speed: 34 + index * 3,
+          radius: 8,
+          active: level === 2,
+          launchTimer: index * .9,
+          pulse: 0,
+          collisionCooldown: 0
+        }));
+        gameState.popups = [];
+        gameState.particles = [];
+        gameState.transitionTimer = 0;
+        gameState.shakeTimer = 0;
+        gameState.shakeDuration = 0;
+        gameState.shakeMagnitude = 0;
+        gameState.mistTimer = 0;
+        gameState.keys.clear();
+      }
+
+      function retryLevel() {
+        gameState.runExactMatches = gameState.levelStartRefunds;
+        makeLevel(gameState.level, true);
+      }
+
+      function startGame() {
+        makeLevel(1, false);
+      }
+
+      function angleDifference(a, b) {
+        const delta = ((a - b) % 180 + 180) % 180;
+        return Math.min(delta, 180 - delta);
+      }
+
+      function selectedFilter() {
+        return gameState.filters[gameState.selectedFilter];
+      }
+
+      function addPopup(text, x, y, color) {
+        if (gameState.popups.length >= 40) gameState.popups.shift();
+        gameState.popups.push({ text, x, y, color, life: 2, maxLife: 2 });
+      }
+
+      function addParticle(particle) {
+        if (gameState.particles.length < MAX_PARTICLES) gameState.particles.push(particle);
+      }
+
+      function burst(x, y, color, count, shape) {
+        for (let i = 0; i < count; i++) {
+          const angle = Math.random() * TAU;
+          const speed = 25 + Math.random() * 105;
+          addParticle({
+            x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+            life: .45 + Math.random() * .65, maxLife: 1.1, size: 1 + Math.random() * 2.5, color,
+            shape: shape || "circle", angle, spin: (Math.random() - .5) * 8
+          });
+        }
+      }
+
+      function triggerShake(magnitude, duration) {
+        if (duration >= gameState.shakeTimer) {
+          gameState.shakeTimer = duration;
+          gameState.shakeDuration = duration;
+          gameState.shakeMagnitude = magnitude;
+        }
+      }
+
+      function activateAudio() {
+        const AudioContextType = window.AudioContext || window.webkitAudioContext;
+        if (!audioContext && AudioContextType) audioContext = new AudioContextType();
+      }
+
+      function playSound(type) {
+        if (!audioContext || audioContext.state !== "running") return;
+        const now = audioContext.currentTime;
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        const isCrack = type === "crack";
+        const isChime = type === "chime";
+        oscillator.type = isCrack ? "triangle" : "sine";
+        oscillator.frequency.setValueAtTime(isCrack ? 190 : isChime ? 720 : 540, now);
+        oscillator.frequency.exponentialRampToValueAtTime(isCrack ? 75 : isChime ? 1180 : 390, now + (isCrack ? .18 : .12));
+        gain.gain.setValueAtTime(.0001, now);
+        gain.gain.exponentialRampToValueAtTime(isCrack ? .09 : .045, now + .012);
+        gain.gain.exponentialRampToValueAtTime(.0001, now + (isCrack ? .2 : .16));
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+        oscillator.addEventListener("ended", () => {
+          oscillator.disconnect();
+          gain.disconnect();
+        }, { once: true });
+        oscillator.start(now);
+        oscillator.stop(now + (isCrack ? .21 : .17));
+      }
+
+      function checkGameOver() {
+        if (gameState.screen === "playing" && gameState.moveBudget <= 0 &&
+            gameState.bridges.some(bridge => !bridge.locked)) {
+          gameState.screen = "gameover";
+          gameState.keys.clear();
+        }
+      }
+
+      function rotateFilter(direction) {
+        if (gameState.screen !== "playing" || gameState.moveBudget <= 0) {
+          return;
+        }
+        const filter = selectedFilter();
+        const bridge = gameState.bridges[filter.bridgeId];
+        if (bridge.locked || !bridge.intact) {
+          if (!bridge.intact) addPopup("BRIDGE FRACTURED · WAIT FOR REPAIR", bridge.x + bridge.w / 2, bridge.y - 36, "#ffb8a1");
+          return;
+        }
+        gameState.moveBudget--;
+        filter.angle = (filter.angle + direction * 30 + 360) % 360;
+        playSound("click");
+        resolveBridgeMatch(bridge, filter);
+
+        if (filter.linkedFilterId !== null) {
+          const linked = gameState.filters[filter.linkedFilterId];
+          const linkedBridge = gameState.bridges[linked.bridgeId];
+          if (!linkedBridge.locked) {
+            linked.angle = (linked.angle + direction * filter.linkageStep + 360) % 360;
+            resolveBridgeMatch(linkedBridge, linked);
+          }
+        }
+        checkGameOver();
+      }
+
+      function resolveBridgeMatch(bridge, filter) {
+        if (!bridge.locked && bridge.intact && angleDifference(filter.angle, bridge.targetAngle) < .01) {
+          bridge.locked = true;
+          gameState.exactMatches++;
+          gameState.runExactMatches++;
+          gameState.moveBudget++;
+          addPopup("+1 REFUND!", bridge.x + bridge.w / 2, bridge.y - 36, "#83f2d1");
+          burst(bridge.x + bridge.w / 2, bridge.y, "#86f5df", 28, "sparkle");
+          playSound("chime");
+          triggerShake(1.2, .12);
+          if (gameState.bridges.every(item => item.locked)) {
+            if (gameState.level === 1) {
+              gameState.screen = "airlock";
+              addPopup("EXIT AIRLOCK OPEN · CROSS THE VAULT", 480, 141, "#a4f6df");
+            } else {
+              gameState.screen = "win";
+              addPopup("VAULT BRIDGES STABILIZED", 480, 141, "#a4f6df");
+            }
+          }
+        }
+      }
+
+      function supported(x, y) {
+        const r = gameState.player.radius * .65;
+        if (x >= LEFT_PLATFORM.x + r && x <= LEFT_PLATFORM.x + LEFT_PLATFORM.w - r &&
+            y >= LEFT_PLATFORM.y + r && y <= LEFT_PLATFORM.y + LEFT_PLATFORM.h - r) return true;
+        if (x >= RIGHT_PLATFORM.x + r && x <= RIGHT_PLATFORM.x + RIGHT_PLATFORM.w - r &&
+            y >= RIGHT_PLATFORM.y + r && y <= RIGHT_PLATFORM.y + RIGHT_PLATFORM.h - r) return true;
+        return gameState.bridges.some(bridge =>
+          bridge.locked &&
+          bridge.intact &&
+          x >= bridge.x - 3 && x <= bridge.x + bridge.w + 3 &&
+          y >= bridge.y - bridge.h / 2 + r && y <= bridge.y + bridge.h / 2 - r
+        );
+      }
+
+      function update(dt) {
+        gameState.elapsed += dt;
+        gameState.shakeTimer = Math.max(0, gameState.shakeTimer - dt);
+        for (const bridge of gameState.bridges) {
+          if (bridge.crackedTimer > 0) {
+            bridge.crackedTimer = Math.max(0, bridge.crackedTimer - dt);
+            if (bridge.crackedTimer === 0) {
+              bridge.intact = true;
+              addPopup("BRIDGE REPAIRED", bridge.x + bridge.w / 2, bridge.y - 34, "#a9e7f2");
+            }
+          }
+          bridge.flashTimer = Math.max(0, bridge.flashTimer - dt);
+        }
+        const p = gameState.player;
+        p.hitCooldown = Math.max(0, p.hitCooldown - dt);
+        p.stunTimer = Math.max(0, p.stunTimer - dt);
+        const canMove = gameState.screen === "playing" || gameState.screen === "airlock";
+        const stunned = canMove && p.stunTimer > 0;
+        const horizontal = canMove && !stunned
+          ? (gameState.keys.has("ArrowRight") || gameState.keys.has("d") ? 1 : 0) -
+            (gameState.keys.has("ArrowLeft") || gameState.keys.has("a") ? 1 : 0)
+          : 0;
+        const vertical = canMove && !stunned
+          ? (gameState.keys.has("ArrowDown") || gameState.keys.has("s") ? 1 : 0) -
+            (gameState.keys.has("ArrowUp") || gameState.keys.has("w") ? 1 : 0)
+          : 0;
+        const magnitude = Math.hypot(horizontal, vertical) || 1;
+        p.vx = stunned ? p.knockbackX : horizontal / magnitude * p.speed;
+        p.vy = stunned ? 0 : vertical / magnitude * p.speed;
+        if (canMove) {
+          const nextX = clamp(p.x + p.vx * dt, p.radius + 22, WIDTH - p.radius - 22);
+          if (supported(nextX, p.y)) p.x = nextX;
+          const nextY = clamp(p.y + p.vy * dt, PLATFORM_Y.top + p.radius, PLATFORM_Y.bottom - p.radius);
+          if (supported(p.x, nextY)) p.y = nextY;
+          if (stunned) p.knockbackX *= Math.exp(-4 * dt);
+          else p.knockbackX = 0;
+          if (gameState.screen === "airlock" && p.x >= 840 && p.y >= 280 && p.y <= 380) {
+            gameState.screen = "transition";
+            gameState.transitionTimer = 0;
+          }
+        } else {
+          p.vx = 0;
+          p.vy = 0;
+          p.knockbackX = 0;
+        }
+        if (gameState.screen === "transition") {
+          gameState.transitionTimer += dt;
+          if (gameState.transitionTimer >= 1.1) makeLevel(2, true);
+        }
+        updateFractures(dt);
+        if (gameState.screen === "playing") checkPlayerFractureCollision();
+        gameState.particles = gameState.particles.filter(particle => {
+          particle.life -= dt;
+          particle.x += particle.vx * dt;
+          particle.y += particle.vy * dt;
+          particle.angle += particle.spin * dt;
+          const drag = Math.exp(-.9 * dt);
+          particle.vx *= drag;
+          particle.vy *= drag;
+          return particle.life > 0;
+        });
+        gameState.popups = gameState.popups.filter(popup => {
+          popup.life -= dt;
+          popup.y -= 16 * dt;
+          return popup.life > 0;
+        });
+        updateAmbientParticles(dt);
+      }
+
+      function checkPlayerFractureCollision() {
+        const player = gameState.player;
+        if (player.stunTimer > 0 || player.hitCooldown > 0) return;
+        for (const fracture of gameState.fractures) {
+          if (!fracture.active) continue;
+          const dx = player.x - fracture.x;
+          const dy = player.y - fracture.y;
+          if (Math.hypot(dx, dy) > player.radius + fracture.radius) continue;
+          player.stunTimer = .85;
+          player.hitCooldown = 1.6;
+          player.knockbackX = (dx === 0 ? -fracture.direction : Math.sign(dx)) * 330;
+          gameState.keys.clear();
+          addPopup("FRACTURE HIT", player.x, player.y - 28, "#ffc4af");
+          triggerShake(4, .24);
+          playSound("crack");
+          break;
+        }
+      }
+
+      function updateAmbientParticles(dt) {
+        gameState.mistTimer += dt;
+        while (gameState.mistTimer >= .28) {
+          gameState.mistTimer -= .28;
+          addParticle({
+            x: 55 + Math.random() * 850,
+            y: 120 + Math.random() * 420,
+            vx: (Math.random() - .5) * 9,
+            vy: -5 - Math.random() * 8,
+            life: 3 + Math.random() * 2,
+            maxLife: 5,
+            size: 3 + Math.random() * 8,
+            color: "#b9eff7",
+            shape: "mist",
+            angle: 0,
+            spin: 0
+          });
+        }
+      }
+
+      function updateFractures(dt) {
+        if (gameState.level !== 2) return;
+        for (const fracture of gameState.fractures) {
+          if (!fracture.active) continue;
+          const bridge = gameState.bridges[fracture.bridgeId];
+          fracture.pulse += dt * 5;
+          if (fracture.launchTimer > 0) {
+            fracture.launchTimer = Math.max(0, fracture.launchTimer - dt);
+            continue;
+          }
+          fracture.collisionCooldown = Math.max(0, fracture.collisionCooldown - dt);
+          fracture.x += fracture.direction * fracture.speed * dt;
+          const minX = bridge.x - 96;
+          const maxX = bridge.x + bridge.w + 96;
+          if (fracture.x <= minX || fracture.x >= maxX) {
+            fracture.x = clamp(fracture.x, minX, maxX);
+            fracture.direction *= -1;
+          }
+          const overlapsBridge = fracture.x + fracture.radius >= bridge.x &&
+            fracture.x - fracture.radius <= bridge.x + bridge.w;
+          if (!overlapsBridge || fracture.collisionCooldown > 0) continue;
+          const impactDirection = fracture.direction;
+          fracture.direction *= -1;
+          fracture.x = impactDirection > 0
+            ? bridge.x - fracture.radius - 2
+            : bridge.x + bridge.w + fracture.radius + 2;
+          fracture.collisionCooldown = 1.1;
+          bridge.flashTimer = .35;
+          if (bridge.locked) {
+            burst(fracture.x, fracture.y, "#dcfff7", 12, "shard");
+            addPopup("CRYSTAL DEFLECTION", bridge.x + bridge.w / 2, bridge.y - 34, "#b8fff0");
+            triggerShake(2, .14);
+            playSound("click");
+          } else {
+            bridge.intact = false;
+            bridge.crackedTimer = 3.5;
+            burst(fracture.x, fracture.y, "#b7f5ff", 22, "shard");
+            addPopup("FROST IMPACT · TEMPORARY FRACTURE", bridge.x + bridge.w / 2, bridge.y - 34, "#ffbdab");
+            triggerShake(5, .28);
+            playSound("crack");
+          }
+        }
+      }
+
+      function fillGradient(x, y, w, h, stops) {
+        const gradient = ctx.createLinearGradient(x, y, x + w, y + h);
+        for (const [stop, color] of stops) gradient.addColorStop(stop, color);
+        return gradient;
+      }
+
+      function drawBackground() {
+        ctx.fillStyle = fillGradient(0, 0, WIDTH, HEIGHT, [
+          [0, "#142630"], [.42, "#0b1922"], [1, "#07121b"]
+        ]);
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        const glow = ctx.createRadialGradient(478, 350, 10, 478, 350, 460);
+        glow.addColorStop(0, "rgba(42,112,129,.18)");
+        glow.addColorStop(1, "rgba(4,12,18,0)");
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 80, WIDTH, 520);
+
+        drawBulkhead(0, 82, WIDTH, 29);
+        drawBulkhead(0, 548, WIDTH, 25);
+        drawBulkhead(18, 110, 31, 438);
+        drawBulkhead(911, 110, 31, 438);
+        drawPipes();
+
+        ctx.fillStyle = "rgba(2, 9, 14, .53)";
+        ctx.fillRect(330, 112, 300, 436);
+        ctx.fillStyle = fillGradient(330, 112, 300, 436, [
+          [0, "rgba(22,51,62,.42)"], [.5, "rgba(5,15,22,.58)"], [1, "rgba(18,45,56,.48)"]
+        ]);
+        ctx.fillRect(330, 112, 300, 436);
+        ctx.strokeStyle = "rgba(101,193,207,.12)";
+        ctx.lineWidth = 1;
+        for (let x = 345; x < 630; x += 38) {
+          ctx.beginPath();
+          ctx.moveTo(x, 112);
+          ctx.lineTo(x, 548);
+          ctx.stroke();
+        }
+        for (let y = 130; y < 548; y += 38) {
+          ctx.beginPath();
+          ctx.moveTo(330, y);
+          ctx.lineTo(630, y);
+          ctx.stroke();
+        }
+        drawFrostVignette();
+      }
+
+      function drawBulkhead(x, y, w, h) {
+        ctx.fillStyle = fillGradient(x, y, w, h, [
+          [0, "#314853"], [.18, "#182a34"], [.5, "#233943"], [.83, "#12232d"], [1, "#405963"]
+        ]);
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = "rgba(164,218,226,.36)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + .5, y + .5, w - 1, h - 1);
+        ctx.strokeStyle = "rgba(3,10,15,.8)";
+        for (let offset = 18; offset < w - 8; offset += 80) {
+          ctx.beginPath();
+          ctx.moveTo(x + offset, y + 4);
+          ctx.lineTo(x + offset, y + h - 4);
+          ctx.stroke();
+        }
+        for (const [bx, by] of [[x + 9, y + 8], [x + w - 9, y + 8], [x + 9, y + h - 8], [x + w - 9, y + h - 8]]) {
+          ctx.fillStyle = "#8199a0";
+          ctx.beginPath();
+          ctx.arc(bx, by, 2, 0, TAU);
+          ctx.fill();
+        }
+      }
+
+      function drawPipes() {
+        ctx.save();
+        ctx.lineCap = "round";
+        for (const x of [70, 890]) {
+          ctx.strokeStyle = "rgba(4,11,15,.9)";
+          ctx.lineWidth = 13;
+          ctx.beginPath();
+          ctx.moveTo(x, 118);
+          ctx.lineTo(x, 530);
+          ctx.stroke();
+          ctx.strokeStyle = "#5ba2b0";
+          ctx.lineWidth = 7;
+          ctx.beginPath();
+          ctx.moveTo(x, 118);
+          ctx.lineTo(x, 530);
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(174,245,247,.47)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(x - 2, 119);
+          ctx.lineTo(x - 2, 529);
+          ctx.stroke();
+          for (const y of [166, 500]) {
+            ctx.fillStyle = "#9ce5e8";
+            ctx.beginPath();
+            ctx.arc(x, y, 4, 0, TAU);
+            ctx.fill();
+            ctx.fillStyle = "rgba(61,205,224,.18)";
+            ctx.beginPath();
+            ctx.arc(x, y, 9, 0, TAU);
+            ctx.fill();
+          }
+        }
+        for (const y of [128, 532]) {
+          ctx.strokeStyle = "#276471";
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(70, y);
+          ctx.lineTo(890, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawFrostVignette() {
+        const gradient = ctx.createRadialGradient(480, 335, 235, 480, 335, 540);
+        gradient.addColorStop(0, "rgba(4,10,16,0)");
+        gradient.addColorStop(.8, "rgba(4,10,16,.08)");
+        gradient.addColorStop(1, "rgba(2,7,12,.76)");
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 80, WIDTH, 520);
+        ctx.fillStyle = "rgba(153,229,237,.12)";
+        for (let i = 0; i < 80; i++) {
+          const x = (i * 193 + 31) % WIDTH;
+          const y = 114 + (i * 97 + 17) % 425;
+          ctx.fillRect(x, y, i % 4 === 0 ? 2 : 1, 1);
+        }
+      }
+
+      function drawPlatforms() {
+        for (const platform of [LEFT_PLATFORM, RIGHT_PLATFORM]) {
+          ctx.fillStyle = fillGradient(platform.x, platform.y, platform.w, platform.h, [
+            [0, "#263e48"], [.12, "#1a303a"], [.55, "#122630"], [1, "#203944"]
+          ]);
+          ctx.fillRect(platform.x, platform.y, platform.w, platform.h);
+          ctx.strokeStyle = "rgba(137,207,215,.3)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(platform.x + .5, platform.y + .5, platform.w - 1, platform.h - 1);
+          ctx.fillStyle = "rgba(121,201,211,.07)";
+          for (let y = platform.y + 16; y < platform.y + platform.h; y += 32) {
+            ctx.fillRect(platform.x + 12, y, platform.w - 24, 1);
+          }
+        }
+        drawPlatformLabel(90, 145, "WEST SERVICE DECK");
+        drawPlatformLabel(661, 145, "EAST SERVICE DECK");
+        drawAirlock();
+      }
+
+      function drawPlatformLabel(x, y, text) {
+        ctx.fillStyle = "rgba(156,197,203,.6)";
+        ctx.font = "600 9px Segoe UI, sans-serif";
+        ctx.letterSpacing = "1.5px";
+        ctx.fillText(text, x, y);
+      }
+
+      function drawAirlock() {
+        if (gameState.level !== 1) return;
+        const open = gameState.level === 1 && (gameState.screen === "airlock" || gameState.screen === "transition");
+        const x = 840;
+        const y = 273;
+        ctx.save();
+        ctx.fillStyle = "rgba(3,12,17,.8)";
+        ctx.fillRect(x - 5, y - 5, 58, 112);
+        ctx.strokeStyle = open ? "rgba(134,248,218,.88)" : "rgba(134,179,187,.5)";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x - 5, y - 5, 58, 112);
+        ctx.fillStyle = open ? "rgba(62,157,144,.18)" : "rgba(105,134,141,.13)";
+        ctx.fillRect(x, y, 48, 102);
+        ctx.strokeStyle = open ? "rgba(129,255,221,.8)" : "rgba(156,196,202,.46)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 4, y + 4, 40, 94);
+        if (open) {
+          ctx.fillStyle = `rgba(94,255,212,${.06 + Math.sin(gameState.elapsed * 4) * .035})`;
+          ctx.fillRect(x + 5, y + 5, 38, 92);
+          ctx.strokeStyle = "rgba(139,255,222,.55)";
+          ctx.beginPath();
+          ctx.moveTo(x + 10, y + 8);
+          ctx.lineTo(x + 10, y + 94);
+          ctx.moveTo(x + 17, y + 8);
+          ctx.lineTo(x + 17, y + 94);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = "rgba(160,199,204,.5)";
+          for (let offset = 12; offset < 42; offset += 10) {
+            ctx.beginPath();
+            ctx.moveTo(x + offset, y + 7);
+            ctx.lineTo(x + offset, y + 95);
+            ctx.stroke();
+          }
+        }
+        ctx.fillStyle = open ? "#a5ffe5" : "#91aab0";
+        ctx.font = "700 8px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.letterSpacing = ".8px";
+        ctx.fillText(open ? "EXIT OPEN" : "EXIT SEALED", x + 24, y + 119);
+        ctx.restore();
+      }
+
+      function drawDormantVents() {
+        if (gameState.level !== 1) return;
+        for (const bridge of gameState.bridges) {
+          const x = 286;
+          const y = bridge.y - 17;
+          ctx.fillStyle = "rgba(5,14,19,.9)";
+          ctx.fillRect(x, y, 28, 34);
+          ctx.strokeStyle = "rgba(140,193,201,.5)";
+          ctx.strokeRect(x + .5, y + .5, 27, 33);
+          ctx.strokeStyle = "rgba(172,223,227,.38)";
+          for (let line = 0; line < 4; line++) {
+            ctx.beginPath();
+            ctx.moveTo(x + 5, y + 7 + line * 7);
+            ctx.lineTo(x + 23, y + 7 + line * 7);
+            ctx.stroke();
+          }
+          ctx.fillStyle = "#a9ced1";
+          ctx.font = "600 6px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("DORMANT", x + 14, y - 4);
+        }
+        ctx.textAlign = "left";
+      }
+
+      function drawRay(filter, bridge, active) {
+        const startX = filter.x + 8;
+        const startY = filter.y;
+        const angle = radians(filter.angle);
+        const endX = startX + Math.cos(angle) * 370;
+        const endY = startY - Math.sin(angle) * 370;
+        const intersects = endX >= bridge.x && startX <= bridge.x + bridge.w &&
+          Math.max(startY, endY) >= bridge.y - bridge.h / 2 &&
+          Math.min(startY, endY) <= bridge.y + bridge.h / 2;
+        if (!intersects) return false;
+        const exact = angleDifference(filter.angle, bridge.targetAngle) < .01;
+        const color = exact ? "125,242,219" : active ? "93,211,228" : "90,165,180";
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.strokeStyle = `rgba(${color},${exact ? .42 : active ? .24 : .13})`;
+        ctx.lineWidth = exact ? 13 : 9;
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(${color},${exact ? .92 : active ? .62 : .34})`;
+        ctx.lineWidth = exact ? 1.8 : 1;
+        ctx.setLineDash([7, 7]);
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+        ctx.restore();
+        return true;
+      }
+
+      function drawBridge(bridge) {
+        const filter = gameState.filters[bridge.id];
+        const active = bridge.id === gameState.selectedFilter;
+        drawRay(filter, bridge, active);
+        const exact = angleDifference(filter.angle, bridge.targetAngle) < .01;
+        const closeness = clamp(1 - angleDifference(filter.angle, bridge.targetAngle) / 90, 0, 1);
+        const glow = bridge.locked ? 1 : closeness * .72;
+        ctx.save();
+        if (glow > .08) {
+          ctx.shadowColor = bridge.locked ? "rgba(99,245,218,.65)" : "rgba(77,202,220,.25)";
+          ctx.shadowBlur = bridge.locked ? 20 : 10 * glow;
+        }
+        ctx.fillStyle = bridge.locked ? "rgba(69,185,173,.34)" : bridge.intact ? "rgba(111,157,169,.16)" : "rgba(130,92,91,.25)";
+        ctx.fillRect(bridge.x, bridge.y - bridge.h / 2, bridge.w, bridge.h);
+        ctx.restore();
+
+        ctx.strokeStyle = bridge.locked ? "rgba(153,255,231,.95)" : "rgba(173,222,229,.7)";
+        ctx.lineWidth = bridge.locked ? 2 : 1.5;
+        ctx.beginPath();
+        ctx.moveTo(bridge.x, bridge.y - bridge.h / 2);
+        ctx.lineTo(bridge.x + bridge.w, bridge.y - bridge.h / 2);
+        ctx.moveTo(bridge.x, bridge.y + bridge.h / 2);
+        ctx.lineTo(bridge.x + bridge.w, bridge.y + bridge.h / 2);
+        ctx.stroke();
+
+        for (const bracketX of [bridge.x + 7, bridge.x + bridge.w - 7]) {
+          ctx.fillStyle = "#9eb8bf";
+          ctx.fillRect(bracketX - 4, bridge.y - bridge.h / 2 - 5, 8, 6);
+          ctx.fillRect(bracketX - 4, bridge.y + bridge.h / 2 - 1, 8, 6);
+          ctx.strokeStyle = "rgba(214,243,243,.48)";
+          ctx.strokeRect(bracketX - 4.5, bridge.y - bridge.h / 2 - 5.5, 9, 7);
+        }
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(bridge.x + 5, bridge.y - bridge.h / 2 + 3, bridge.w - 10, bridge.h - 6);
+        ctx.clip();
+        const phase = gameState.elapsed * 1.5 + bridge.id;
+        for (let i = 0; i < 6; i++) {
+          const offset = (i - 2.5) * 6;
+          const wave = Math.sin(phase + i * .8) * (3 + glow * 5);
+          const palette = ["75,222,236", "197,116,237", "255,187,94"];
+          const color = bridge.locked ? "137,255,224" : exact ? "151,255,228" : palette[(i + bridge.id) % palette.length];
+          ctx.strokeStyle = `rgba(${color},${!bridge.intact ? .08 : bridge.locked ? .86 : .13 + glow * .58})`;
+          ctx.lineWidth = bridge.locked ? 1.8 : 1 + glow;
+          ctx.beginPath();
+          ctx.moveTo(bridge.x + 12, bridge.y + offset);
+          ctx.bezierCurveTo(bridge.x + 82, bridge.y + offset - 15 + wave,
+            bridge.x + bridge.w - 83, bridge.y + offset + 17 - wave,
+            bridge.x + bridge.w - 12, bridge.y + offset);
+          ctx.stroke();
+        }
+        drawStressCrack(bridge, gameState.fractures[bridge.id], bridge.locked);
+        if (!bridge.intact) drawBridgeCrack(bridge);
+        ctx.restore();
+        if (bridge.flashTimer > 0) {
+          ctx.save();
+          ctx.globalAlpha = bridge.flashTimer / .35;
+          ctx.strokeStyle = bridge.locked ? "#dffff6" : "#ffd0bc";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(bridge.x + bridge.w / 2, bridge.y, 13 + (1 - bridge.flashTimer / .35) * 17, 0, TAU);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.fillStyle = bridge.locked ? "#a4ffe5" : !bridge.intact ? "#ffb5a3" : "rgba(191,224,228,.72)";
+        ctx.font = "600 9px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(bridge.locked ? "STABILIZED" : !bridge.intact ? `FRACTURED · ${bridge.crackedTimer.toFixed(1)}s` : `CALIBRATION  ${String(bridge.targetAngle).padStart(3, "0")}°`, bridge.x + bridge.w / 2, bridge.y + bridge.h / 2 + 19);
+        if (!bridge.locked && bridge.intact) drawCalibrationGauge(bridge);
+        if (gameState.level === 2 && bridge.id % 2 === 0) {
+          ctx.fillStyle = "rgba(176,231,231,.72)";
+          ctx.font = "600 7px Segoe UI, sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText(`VALVE LINK  +30°  →  F${bridge.id + 2}`, bridge.x + 48, bridge.y - 29);
+        }
+        if (gameState.level === 1 && gameState.screen === "airlock") {
+          ctx.fillStyle = "#b8f5e1";
+          ctx.font = "700 9px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("CROSS TO THE EXIT AIRLOCK →", bridge.x + bridge.w / 2, bridge.y - bridge.h / 2 - 10);
+        }
+        ctx.textAlign = "left";
+      }
+
+      function drawCalibrationGauge(bridge) {
+        const centerX = bridge.x + bridge.w / 2;
+        const y = bridge.y + bridge.h / 2 + 23;
+        const left = centerX - 40;
+        ctx.strokeStyle = "rgba(167,213,218,.28)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(left, y);
+        ctx.lineTo(left + 80, y);
+        ctx.stroke();
+        for (let degree = 0; degree <= 150; degree += 30) {
+          const x = left + degree / 150 * 80;
+          const selected = degree === bridge.targetAngle;
+          ctx.strokeStyle = selected ? "rgba(199,255,234,.9)" : "rgba(167,213,218,.32)";
+          ctx.beginPath();
+          ctx.moveTo(x, y - (selected ? 5 : 3));
+          ctx.lineTo(x, y + 2);
+          ctx.stroke();
+        }
+        ctx.fillStyle = "rgba(196,239,231,.74)";
+        const targetX = left + bridge.targetAngle / 150 * 80;
+        ctx.beginPath();
+        ctx.arc(targetX, y - 6, 1.8, 0, TAU);
+        ctx.fill();
+      }
+
+      function drawStressCrack(bridge, fracture, locked) {
+        const seed = fracture.seed;
+        ctx.strokeStyle = locked ? "rgba(205,255,240,.42)" : "rgba(211,233,238,.3)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        let x = bridge.x + 96 + seed % 50;
+        let y = bridge.y - 17;
+        ctx.moveTo(x, y);
+        for (let step = 0; step < 5; step++) {
+          x += 13 + (seed + step * 11) % 17;
+          y += ((seed + step * 7) % 2 ? 1 : -1) * (3 + (seed + step) % 7);
+          ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      function drawBridgeCrack(bridge) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(255,195,178,${.48 + Math.sin(gameState.elapsed * 9) * .14})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(bridge.x + 142, bridge.y - 20);
+        ctx.lineTo(bridge.x + 157, bridge.y - 5);
+        ctx.lineTo(bridge.x + 148, bridge.y + 2);
+        ctx.lineTo(bridge.x + 169, bridge.y + 20);
+        ctx.moveTo(bridge.x + 157, bridge.y - 5);
+        ctx.lineTo(bridge.x + 176, bridge.y - 13);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawMovingFractures() {
+        if (gameState.level !== 2) return;
+        for (const fracture of gameState.fractures) {
+          const warning = .5 + Math.sin(fracture.pulse) * .5;
+          ctx.save();
+          ctx.translate(fracture.x, fracture.y);
+          ctx.shadowColor = "rgba(154,241,255,.8)";
+          ctx.shadowBlur = 7 + warning * 10;
+          ctx.fillStyle = "rgba(139,220,234,.2)";
+          ctx.beginPath();
+          ctx.arc(0, 0, fracture.radius + 5 + warning * 2, 0, TAU);
+          ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = `rgba(192,251,255,${.5 + warning * .42})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(-fracture.radius, 0);
+          ctx.lineTo(0, -fracture.radius - 3);
+          ctx.lineTo(fracture.radius, 1);
+          ctx.lineTo(2, fracture.radius + 3);
+          ctx.closePath();
+          ctx.fillStyle = "#b7eaf1";
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = `rgba(224,255,255,${.45 + warning * .45})`;
+          ctx.beginPath();
+          ctx.arc(-fracture.direction * 14, 0, 2 + warning * 1.5, 0, TAU);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function drawFilter(filter, index) {
+        const bridge = gameState.bridges[filter.bridgeId];
+        const selected = index === gameState.selectedFilter;
+        const hovered = index === gameState.hoveredFilter;
+        const exact = bridge.locked;
+        const x = filter.x;
+        const y = filter.y;
+        const radius = selected ? 19 : 16;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.fillStyle = "rgba(3,11,16,.8)";
+        ctx.beginPath();
+        ctx.arc(0, 0, radius + 5, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = selected ? "#9cf5ef" : exact ? "#85efcf" : "#6b99a5";
+        ctx.lineWidth = selected ? 2.5 : hovered ? 2 : 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, TAU);
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(174,222,229,.48)";
+        ctx.lineWidth = 1;
+        for (let tick = 0; tick < 12; tick++) {
+          const angle = tick * TAU / 12;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(angle) * (radius - 2), Math.sin(angle) * (radius - 2));
+          ctx.lineTo(Math.cos(angle) * (radius + (tick % 3 === 0 ? 4 : 1)), Math.sin(angle) * (radius + (tick % 3 === 0 ? 4 : 1)));
+          ctx.stroke();
+        }
+        ctx.fillStyle = selected ? "rgba(47,135,150,.7)" : "rgba(30,67,79,.78)";
+        ctx.beginPath();
+        ctx.arc(0, 0, radius - 4, 0, TAU);
+        ctx.fill();
+        ctx.save();
+        ctx.rotate(-radians(filter.angle));
+        ctx.strokeStyle = exact ? "#a4ffe5" : selected ? "#f5e1a1" : "#b8dce2";
+        ctx.lineWidth = selected ? 2 : 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-radius + 7, 0);
+        ctx.lineTo(radius - 7, 0);
+        ctx.stroke();
+        ctx.fillStyle = "#e6fcfb";
+        ctx.beginPath();
+        ctx.arc(radius - 7, 0, 2.5, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+        if (hovered && !bridge.locked && bridge.intact && gameState.screen === "playing") {
+          ctx.save();
+          ctx.rotate(-radians((filter.angle + gameState.previewDirection * 30 + 360) % 360));
+          ctx.strokeStyle = "rgba(180,255,243,.58)";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(-radius + 7, 0);
+          ctx.lineTo(radius - 7, 0);
+          ctx.stroke();
+          ctx.restore();
+          ctx.strokeStyle = "rgba(170,255,240,.42)";
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 3]);
+          ctx.beginPath();
+          ctx.arc(0, 0, radius + 4, 0, TAU);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.fillStyle = selected ? "#c4fbfa" : "#9abac1";
+        ctx.font = "600 9px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(`${filter.angle}°`, 0, radius + 17);
+        if (filter.linkedFilterId !== null) {
+          ctx.fillStyle = "#9ce5df";
+          ctx.font = "600 7px Segoe UI, sans-serif";
+          ctx.fillText("LINK", 0, -radius - 7);
+        }
+        ctx.restore();
+        ctx.textAlign = "left";
+      }
+
+      function drawPlayer() {
+        const p = gameState.player;
+        const moving = Math.hypot(p.vx, p.vy) > 0;
+        const bob = moving ? Math.sin(gameState.elapsed * 12) * 1.5 : 0;
+        ctx.save();
+        ctx.translate(p.x, p.y + bob);
+        ctx.fillStyle = "rgba(0,0,0,.4)";
+        ctx.beginPath();
+        ctx.ellipse(0, 11, 12, 5, 0, 0, TAU);
+        ctx.fill();
+        ctx.shadowColor = "rgba(78,225,238,.6)";
+        ctx.shadowBlur = p.stunTimer > 0 ? 17 : 12;
+        ctx.shadowColor = p.stunTimer > 0 ? "rgba(255,144,122,.9)" : "rgba(78,225,238,.6)";
+        ctx.fillStyle = p.stunTimer > 0 ? "#ffc2ae" : "#b8dce0";
+        ctx.beginPath();
+        ctx.arc(0, 0, p.radius, 0, TAU);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "#294e5b";
+        ctx.beginPath();
+        ctx.arc(1, -1, 7, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = "#72f1ed";
+        ctx.beginPath();
+        ctx.arc(3, -2, 3.5, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = "#e1fbf7";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.radius + 2, -Math.PI * .72, Math.PI * .72);
+        ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = "rgba(204,236,237,.8)";
+        ctx.font = "600 8px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("TECH", p.x, p.y - 20);
+        ctx.textAlign = "left";
+      }
+
+      function drawHud() {
+        ctx.fillStyle = fillGradient(0, 0, WIDTH, 82, [[0, "#142630"], [1, "#0b1821"]]);
+        ctx.fillRect(0, 0, WIDTH, 82);
+        ctx.strokeStyle = "rgba(123,197,208,.26)";
+        ctx.beginPath();
+        ctx.moveTo(0, 81.5);
+        ctx.lineTo(WIDTH, 81.5);
+        ctx.stroke();
+        const hudItems = [
+          { x: 27, label: "LEVEL", value: `${gameState.level} / 2`, color: "#e9f8f7" },
+          { x: 157, label: "MOVE BUDGET", value: String(gameState.moveBudget).padStart(2, "0"), color: gameState.moveBudget > 0 ? "#a2eff0" : "#ff9f91" },
+          { x: 315, label: "EXACT MATCHES", value: String(gameState.exactMatches).padStart(2, "0"), color: "#a9f4d8" },
+          { x: 489, label: "BRIDGES LOCKED", value: `${gameState.bridges.filter(b => b.locked).length} / ${gameState.bridges.length}`, color: "#e9f8f7" }
+        ];
+        for (const item of hudItems) {
+          ctx.fillStyle = "#87a2aa";
+          ctx.font = "700 9px Segoe UI, sans-serif";
+          ctx.letterSpacing = "1.3px";
+          ctx.fillText(item.label, item.x, 25);
+          ctx.fillStyle = item.color;
+          ctx.font = "650 20px Segoe UI, sans-serif";
+          ctx.letterSpacing = "0px";
+          ctx.fillText(item.value, item.x, 53);
+        }
+        roundedRect(748, 18, 184, 43, 7);
+        ctx.fillStyle = "rgba(62,107,120,.32)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(139,209,218,.38)";
+        ctx.stroke();
+        ctx.fillStyle = "#c5e5e8";
+        ctx.font = "600 10px Segoe UI, sans-serif";
+        ctx.letterSpacing = "1px";
+        ctx.textAlign = "center";
+        ctx.fillText("RESET LEVEL  [ R ]", 840, 44);
+        ctx.textAlign = "left";
+        ctx.letterSpacing = "0px";
+        if (gameState.player.stunTimer > 0) {
+          roundedRect(644, 18, 88, 43, 7);
+          ctx.fillStyle = "rgba(135,54,49,.55)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255,172,147,.65)";
+          ctx.stroke();
+          ctx.fillStyle = "#ffd1c2";
+          ctx.font = "700 8px Segoe UI, sans-serif";
+          ctx.letterSpacing = ".45px";
+          ctx.textAlign = "center";
+          ctx.fillText("FRACTURE HIT", 688, 34);
+          ctx.fillText("STUNNED", 688, 47);
+          ctx.textAlign = "left";
+          ctx.letterSpacing = "0px";
+        }
+      }
+
+      function drawInstructions() {
+        ctx.fillStyle = "rgba(7,17,24,.87)";
+        ctx.fillRect(54, 566, 852, 23);
+        ctx.strokeStyle = "rgba(119,185,195,.2)";
+        ctx.strokeRect(54.5, 566.5, 851, 22);
+        ctx.fillStyle = "#90abb2";
+        ctx.font = "600 9px Segoe UI, sans-serif";
+        ctx.letterSpacing = ".45px";
+        ctx.fillText("WASD / ARROWS  MOVE", 69, 581);
+        ctx.fillStyle = "#60828b";
+        ctx.fillText("TAB  SELECT FILTER", 254, 581);
+        ctx.fillStyle = "#8fcfd5";
+        ctx.fillText("Q / E  ROTATE 30°  ·  1 MOVE", 414, 581);
+        ctx.fillStyle = "#91c5b9";
+        ctx.fillText("EXACT MATCH  +1 REFUND", 680, 581);
+        ctx.letterSpacing = "0px";
+      }
+
+      function drawOverlay() {
+        if (gameState.screen === "playing" || gameState.screen === "airlock" || gameState.screen === "transition") return;
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.letterSpacing = "0px";
+        if (gameState.screen === "title") {
+          ctx.fillStyle = "rgba(3,10,15,.77)";
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+          roundedRect(200, 125, 560, 365, 16);
+          ctx.fillStyle = fillGradient(200, 125, 560, 365, [[0, "#1c3d47"], [1, "#102731"]]);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(144,247,224,.68)";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = "#8ee5e5";
+          ctx.font = "700 10px Segoe UI, sans-serif";
+          ctx.letterSpacing = "2px";
+          ctx.fillText("CRYOGENIC OPTICS TRAINING SIMULATION", 480, 169);
+          ctx.fillStyle = "#f0fbfa";
+          ctx.font = "700 31px Segoe UI, sans-serif";
+          ctx.letterSpacing = ".5px";
+          ctx.fillText("G0915: CRYO POLARISCOPE", 480, 221);
+          ctx.fillStyle = "#a6c1c6";
+          ctx.font = "14px Segoe UI, sans-serif";
+          ctx.letterSpacing = "0px";
+          ctx.fillText("Align the cross-filters. Keep the frost moving.", 480, 253);
+          ctx.fillStyle = "#c0dbdf";
+          ctx.font = "600 12px Segoe UI, sans-serif";
+          ctx.fillText("CLICK / Q / E  ROTATE FILTER", 480, 299);
+          ctx.fillText("WASD / ARROWS  MOVE TECHNICIAN", 480, 324);
+          ctx.fillText("R  RESTART LEVEL  ·  EXACT MATCH  +1 MOVE", 480, 349);
+          roundedRect(386, 390, 188, 50, 8);
+          ctx.fillStyle = gameState.hoveredButton === "start" ? "rgba(107,225,207,.42)" : "rgba(91,191,180,.25)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(146,246,225,.75)";
+          ctx.stroke();
+          ctx.fillStyle = "#d5fff3";
+          ctx.font = "700 12px Segoe UI, sans-serif";
+          ctx.letterSpacing = "1.5px";
+          ctx.fillText("START  [ ENTER ]", 480, 421);
+          ctx.fillStyle = "#829fa6";
+          ctx.font = "10px Segoe UI, sans-serif";
+          ctx.letterSpacing = "0px";
+          ctx.fillText("A two-sector cryogenic vault alignment challenge", 480, 466);
+        } else if (gameState.screen === "gameover") {
+          ctx.fillStyle = "rgba(3,10,15,.78)";
+          ctx.fillRect(0, 82, WIDTH, 518);
+          roundedRect(270, 205, 420, 190, 15);
+          ctx.fillStyle = fillGradient(270, 205, 420, 190, [[0, "#3b282d"], [1, "#211d27"]]);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255,160,143,.62)";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = "#ffad9a";
+          ctx.font = "700 11px Segoe UI, sans-serif";
+          ctx.letterSpacing = "2px";
+          ctx.fillText("MOVE BUDGET DEPLETED", 480, 247);
+          ctx.fillStyle = "#fff1ed";
+          ctx.font = "700 27px Segoe UI, sans-serif";
+          ctx.letterSpacing = ".3px";
+          ctx.fillText("GAME OVER", 480, 289);
+          ctx.fillStyle = "#c0b3b5";
+          ctx.font = "13px Segoe UI, sans-serif";
+          ctx.letterSpacing = "0px";
+          ctx.fillText("The bridge array still needs stabilization.", 480, 319);
+          roundedRect(392, 342, 176, 36, 7);
+          ctx.fillStyle = gameState.hoveredButton === "retry" ? "rgba(238,119,99,.38)" : "rgba(238,119,99,.2)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255,177,157,.6)";
+          ctx.stroke();
+          ctx.fillStyle = "#ffe0d5";
+          ctx.font = "700 10px Segoe UI, sans-serif";
+          ctx.letterSpacing = "1px";
+          ctx.fillText("RETRY LEVEL  [ R ]", 480, 365);
+        } else if (gameState.screen === "win") {
+          ctx.fillStyle = "rgba(3,10,15,.78)";
+          ctx.fillRect(0, 82, WIDTH, 518);
+          roundedRect(225, 160, 510, 282, 15);
+          ctx.fillStyle = fillGradient(225, 160, 510, 282, [[0, "#1c3d47"], [1, "#102731"]]);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(144,247,224,.72)";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = "#9af4dc";
+          ctx.font = "700 11px Segoe UI, sans-serif";
+          ctx.letterSpacing = "2px";
+          ctx.fillText("CRYOGENIC VAULT RESTORED", 480, 201);
+          ctx.fillStyle = "#eefafa";
+          ctx.font = "650 25px Segoe UI, sans-serif";
+          ctx.letterSpacing = ".3px";
+          ctx.fillText("OPTICAL ARRAY STABILIZED", 480, 239);
+          ctx.fillStyle = "#b8d2d7";
+          ctx.font = "13px Segoe UI, sans-serif";
+          ctx.letterSpacing = "0px";
+          ctx.fillText(`MOVES REMAINING     ${gameState.moveBudget}`, 480, 284);
+          ctx.fillText(`TOTAL EXACT-MATCH REFUNDS     ${gameState.runExactMatches}`, 480, 309);
+          const rating = gameState.moveBudget >= 6 ? "S" : gameState.moveBudget >= 3 ? "A" : gameState.moveBudget > 0 ? "B" : "C";
+          ctx.fillStyle = "#9cf5db";
+          ctx.font = "700 15px Segoe UI, sans-serif";
+          ctx.fillText(`CRYO-OPTICS RATING  ${rating}`, 480, 343);
+          roundedRect(392, 374, 176, 38, 7);
+          ctx.fillStyle = gameState.hoveredButton === "replay" ? "rgba(110,219,203,.38)" : "rgba(110,219,203,.2)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(146,246,225,.6)";
+          ctx.stroke();
+          ctx.fillStyle = "#c8fff0";
+          ctx.font = "700 10px Segoe UI, sans-serif";
+          ctx.letterSpacing = "1px";
+          ctx.fillText("PLAY AGAIN  [ ENTER ]", 480, 398);
+        }
+        ctx.restore();
+        ctx.textAlign = "left";
+        ctx.letterSpacing = "0px";
+      }
+
+      function drawEffects() {
+        for (const particle of gameState.particles) {
+          if (particle.shape === "mist") continue;
+          ctx.globalAlpha = clamp(particle.life / particle.maxLife, 0, 1);
+          ctx.fillStyle = particle.color;
+          if (particle.shape === "mist") {
+            ctx.beginPath();
+            ctx.arc(particle.x, particle.y, particle.size, 0, TAU);
+            ctx.fill();
+          } else if (particle.shape === "sparkle") {
+            ctx.beginPath();
+            ctx.moveTo(particle.x, particle.y - particle.size * 2);
+            ctx.lineTo(particle.x + particle.size * .55, particle.y - particle.size * .55);
+            ctx.lineTo(particle.x + particle.size * 2, particle.y);
+            ctx.lineTo(particle.x + particle.size * .55, particle.y + particle.size * .55);
+            ctx.lineTo(particle.x, particle.y + particle.size * 2);
+            ctx.lineTo(particle.x - particle.size * .55, particle.y + particle.size * .55);
+            ctx.lineTo(particle.x - particle.size * 2, particle.y);
+            ctx.lineTo(particle.x - particle.size * .55, particle.y - particle.size * .55);
+            ctx.closePath();
+            ctx.fill();
+          } else if (particle.shape === "shard") {
+            ctx.save();
+            ctx.translate(particle.x, particle.y);
+            ctx.rotate(particle.angle);
+            ctx.beginPath();
+            ctx.moveTo(-particle.size, -particle.size / 2);
+            ctx.lineTo(particle.size * 1.4, 0);
+            ctx.lineTo(-particle.size, particle.size / 2);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          } else {
+            ctx.beginPath();
+            ctx.arc(particle.x, particle.y, particle.size, 0, TAU);
+            ctx.fill();
+          }
+        }
+        ctx.globalAlpha = 1;
+        for (const popup of gameState.popups) {
+          ctx.globalAlpha = clamp(popup.life / popup.maxLife, 0, 1);
+          ctx.fillStyle = popup.color;
+          ctx.font = popup.text === "+1 REFUND!" ? "700 12px Segoe UI, sans-serif" : "700 10px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(popup.text, popup.x, popup.y);
+        }
+        ctx.globalAlpha = 1;
+        ctx.textAlign = "left";
+      }
+
+      function drawAmbientMist() {
+        for (const particle of gameState.particles) {
+          if (particle.shape !== "mist") continue;
+          ctx.globalAlpha = clamp(particle.life / particle.maxLife, 0, 1) * .2;
+          ctx.fillStyle = particle.color;
+          ctx.beginPath();
+          ctx.arc(particle.x, particle.y, particle.size, 0, TAU);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      function render() {
+        ctx.clearRect(0, 0, WIDTH, HEIGHT);
+        ctx.save();
+        if (gameState.shakeTimer > 0) {
+          const strength = gameState.shakeMagnitude * gameState.shakeTimer / gameState.shakeDuration;
+          ctx.translate((Math.random() - .5) * strength * 2, (Math.random() - .5) * strength * 2);
+        }
+        drawBackground();
+        drawAmbientMist();
+        drawPlatforms();
+        drawDormantVents();
+        for (const bridge of gameState.bridges) drawBridge(bridge);
+        drawMovingFractures();
+        gameState.filters.forEach(drawFilter);
+        drawPlayer();
+        drawHud();
+        drawInstructions();
+        drawEffects();
+        drawOverlay();
+        if (gameState.screen === "transition") {
+          ctx.fillStyle = `rgba(2,8,12,${clamp(gameState.transitionTimer / 1.1, 0, .9)})`;
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        }
+        ctx.restore();
+      }
+
+      function frame(time) {
+        const dt = gameState.lastTime ? Math.min((time - gameState.lastTime) / 1000, .04) : 0;
+        gameState.lastTime = time;
+        update(dt);
+        render();
+        requestAnimationFrame(frame);
+      }
+
+      function handleKeyDown(event) {
+        const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+        activateAudio();
+        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "Tab"].includes(key)) event.preventDefault();
+        if (event.repeat && ["q", "e", "r", "Tab", "Enter"].includes(key)) return;
+        if ((gameState.screen === "playing" || gameState.screen === "airlock") &&
+            ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "w", "a", "s", "d"].includes(key)) gameState.keys.add(key);
+        if (key === "q") rotateFilter(-1);
+        if (key === "e") rotateFilter(1);
+        if (key === "r") {
+          if (gameState.screen === "title" || gameState.screen === "win") startGame();
+          else retryLevel();
+        }
+        if (key === "Tab" && gameState.screen === "playing" && gameState.filters.length) {
+          gameState.selectedFilter = (gameState.selectedFilter + 1) % gameState.filters.length;
+        }
+        if (key === "Enter" && gameState.screen === "title") startGame();
+        if (key === "Enter" && gameState.screen === "gameover") retryLevel();
+        if (key === "Enter" && gameState.screen === "win") startGame();
+      }
+
+      function handlePointer(event) {
+        const rect = canvas.getBoundingClientRect();
+        const x = (event.clientX - rect.left) * WIDTH / rect.width;
+        const y = (event.clientY - rect.top) * HEIGHT / rect.height;
+        canvas.focus();
+        activateAudio();
+        if (gameState.screen === "title") {
+          if (x >= 386 && x <= 574 && y >= 390 && y <= 440) startGame();
+          return;
+        }
+        if (gameState.screen === "gameover") {
+          if (x >= 392 && x <= 568 && y >= 342 && y <= 378) retryLevel();
+          return;
+        }
+        if (gameState.screen === "win") {
+          if (x >= 392 && x <= 568 && y >= 374 && y <= 412) startGame();
+          return;
+        }
+        if (x >= 748 && x <= 932 && y >= 18 && y <= 61) {
+          retryLevel();
+          return;
+        }
+        if (gameState.screen !== "playing") return;
+        for (let i = 0; i < gameState.filters.length; i++) {
+          const filter = gameState.filters[i];
+          if (Math.hypot(x - filter.x, y - filter.y) <= 25) {
+            if (i === gameState.selectedFilter) rotateFilter(1);
+            else {
+              gameState.selectedFilter = i;
+              playSound("click");
+            }
+            return;
+          }
+        }
+        for (const bridge of gameState.bridges) {
+          if (x >= bridge.x && x <= bridge.x + bridge.w && Math.abs(y - bridge.y) <= bridge.h / 2) {
+            gameState.selectedFilter = bridge.id;
+            playSound("click");
+            return;
+          }
+        }
+      }
+
+      function handlePointerMove(event) {
+        const rect = canvas.getBoundingClientRect();
+        const x = (event.clientX - rect.left) * WIDTH / rect.width;
+        const y = (event.clientY - rect.top) * HEIGHT / rect.height;
+        gameState.hoveredFilter = -1;
+        gameState.hoveredButton = "";
+        if (gameState.screen === "title" && x >= 386 && x <= 574 && y >= 390 && y <= 440) {
+          gameState.hoveredButton = "start";
+        } else if (gameState.screen === "gameover" && x >= 392 && x <= 568 && y >= 342 && y <= 378) {
+          gameState.hoveredButton = "retry";
+        } else if (gameState.screen === "win" && x >= 392 && x <= 568 && y >= 374 && y <= 412) {
+          gameState.hoveredButton = "replay";
+        } else if (gameState.screen === "playing") {
+          for (let i = 0; i < gameState.filters.length; i++) {
+            const filter = gameState.filters[i];
+            if (Math.hypot(x - filter.x, y - filter.y) <= 25) {
+              gameState.hoveredFilter = i;
+              break;
+            }
+          }
+        }
+        canvas.style.cursor = gameState.hoveredFilter >= 0 || gameState.hoveredButton ? "pointer" : "default";
+      }
+
+      window.addEventListener("keydown", handleKeyDown);
+      window.addEventListener("keyup", event => {
+        const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+        gameState.keys.delete(key);
+      });
+      window.addEventListener("blur", () => gameState.keys.clear());
+      canvas.addEventListener("pointerdown", handlePointer);
+      canvas.addEventListener("pointermove", handlePointerMove);
+      canvas.addEventListener("pointerleave", () => {
+        gameState.hoveredFilter = -1;
+        gameState.hoveredButton = "";
+        canvas.style.cursor = "default";
+      });
+      window.addEventListener("resize", configureCanvas);
+      configureCanvas();
+      makeLevel(1);
+      gameState.screen = "title";
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
